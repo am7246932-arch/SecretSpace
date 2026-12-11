@@ -32,12 +32,10 @@ jobs:
       - name: Find SDK Manager
         run: |
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
-
           if [ -z "$SDKMANAGER" ]; then
             echo "SDK Manager not found"
             exit 1
           fi
-
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
 
       - name: Install Android SDK 36
@@ -45,54 +43,52 @@ jobs:
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-36"
 
-      - name: Force compileSdk 36 for all Android modules
+      - name: Configure compileSdk 36
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
 
-          groovy = Path("android/build.gradle")
-          kotlin = Path("android/build.gradle.kts")
+          files = [
+              Path("android/app/build.gradle"),
+              Path("android/app/build.gradle.kts"),
+          ]
 
-          if groovy.exists():
-              p = groovy
-              block = """
-          gradle.projectsEvaluated {
-              allprojects {
-                  def androidExtension = extensions.findByName("android")
-                  if (androidExtension != null) {
-                      androidExtension.compileSdkVersion(36)
-                  }
-              }
-          }
-          """
-          elif kotlin.exists():
-              p = kotlin
-              block = """
-          gradle.projectsEvaluated {
-              allprojects {
-                  extensions.findByName("android")?.let {
-                      (it as com.android.build.gradle.BaseExtension).compileSdkVersion(36)
-                  }
-              }
-          }
-          """
-          else:
-              raise SystemExit("Android root Gradle file not found")
+          found = False
 
-          content = p.read_text()
+          for p in files:
+              if not p.exists():
+                  continue
 
-          if "compileSdkVersion(36)" not in content:
-              p.write_text(content + "\n" + block)
+              s = p.read_text()
 
-          print("Configured compileSdk 36 in", p)
+              patterns = [
+                  (r'compileSdk\s*=\s*flutter\.compileSdkVersion',
+                   'compileSdk = 36'),
+                  (r'compileSdkVersion\s+flutter\.compileSdkVersion',
+                   'compileSdkVersion 36'),
+                  (r'compileSdk\s*=\s*\d+',
+                   'compileSdk = 36'),
+                  (r'compileSdkVersion\s+\d+',
+                   'compileSdkVersion 36'),
+              ]
+
+              for pattern, replacement in patterns:
+                  s, n = re.subn(pattern, replacement, s)
+
+                  if n:
+                      found = True
+
+              p.write_text(s)
+              print("Checked:", p)
+
+          if not found:
+              raise SystemExit("Could not find compileSdk setting in app Gradle file")
+
           PY
 
       - name: Install dependencies
         run: flutter pub get
-
-      - name: Verify Android configuration
-        run: |
-          grep -R -n "compileSdk" android
 
       - name: Analyze project
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
