@@ -25,10 +25,27 @@ jobs:
       - name: Generate Android project
         run: flutter create . --platforms=android --org com.secretspace
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install Android API 36
         run: |
-          yes | sdkmanager --licenses
-          sdkmanager "platforms;android-36"
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -f "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "${ANDROID_HOME}" -name sdkmanager -type f | head -n 1)"
+          fi
+
+          if [ -z "$SDKMANAGER" ] || [ ! -f "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
+          fi
+
+          echo "Using: $SDKMANAGER"
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" "platforms;android-36"
 
       - name: Set compileSdk to 36
         run: |
@@ -41,17 +58,21 @@ jobs:
           ]
 
           changed = False
+
           for file in files:
               if file.exists():
                   content = file.read_text()
+
                   updated = content.replace(
                       "compileSdk = flutter.compileSdkVersion",
                       "compileSdk = 36"
                   )
+
                   updated = updated.replace(
                       "compileSdkVersion flutter.compileSdkVersion",
                       "compileSdkVersion 36"
                   )
+
                   if updated != content:
                       file.write_text(updated)
                       changed = True
