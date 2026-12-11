@@ -13,6 +13,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -25,27 +29,29 @@ jobs:
       - name: Generate Android project
         run: flutter create . --platforms=android --org com.secretspace
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android API 36
+      - name: Locate Android SDK Manager
         run: |
-          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -name sdkmanager -type f | head -n 1)
 
-          if [ ! -f "$SDKMANAGER" ]; then
-            SDKMANAGER="$(find "${ANDROID_HOME}" -name sdkmanager -type f | head -n 1)"
-          fi
-
-          if [ -z "$SDKMANAGER" ] || [ ! -f "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "SDK Manager not found"
             exit 1
           fi
 
-          echo "Using: $SDKMANAGER"
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "Found: $SDKMANAGER"
 
-          yes | "$SDKMANAGER" --licenses || true
+      - name: Accept Android licenses
+        run: |
+          yes | "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" --licenses || true
 
-          "$SDKMANAGER" "platforms;android-36"
+      - name: Install Android API 36
+        run: |
+          "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
+            "platforms;android-36"
 
       - name: Set compileSdk to 36
         run: |
@@ -76,10 +82,10 @@ jobs:
                   if updated != content:
                       file.write_text(updated)
                       changed = True
-                      print(f"Updated {file}")
+                      print("Updated:", file)
 
           if not changed:
-              raise SystemExit("Could not find compileSdk setting")
+              raise SystemExit("Could not update compileSdk")
           PY
 
       - name: Install dependencies
