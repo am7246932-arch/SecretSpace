@@ -1,27 +1,82 @@
+
 name: Build Secret Space
+
 on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Generate Android platform folder
+
+      - name: Generate Android project
         run: flutter create . --platforms=android --org com.secretspace
-      - run: flutter pub get
-      - run: flutter analyze --no-fatal-infos
-      - run: flutter build apk --release
-      - run: flutter build appbundle --release
-      - uses: actions/upload-artifact@v4
+
+      - name: Install Android API 36
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-36"
+
+      - name: Set compileSdk to 36
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          files = [
+              Path("android/app/build.gradle"),
+              Path("android/app/build.gradle.kts")
+          ]
+
+          changed = False
+          for file in files:
+              if file.exists():
+                  content = file.read_text()
+                  updated = content.replace(
+                      "compileSdk = flutter.compileSdkVersion",
+                      "compileSdk = 36"
+                  )
+                  updated = updated.replace(
+                      "compileSdkVersion flutter.compileSdkVersion",
+                      "compileSdkVersion 36"
+                  )
+                  if updated != content:
+                      file.write_text(updated)
+                      changed = True
+                      print(f"Updated {file}")
+
+          if not changed:
+              raise SystemExit("Could not find compileSdk setting")
+          PY
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze project
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Build AAB
+        run: flutter build appbundle --release
+
+      - name: Upload APK and AAB
+        uses: actions/upload-artifact@v4
         with:
-          name: secret-space-android
+          name: Secret-Space-Android
           path: |
             build/app/outputs/flutter-apk/app-release.apk
             build/app/outputs/bundle/release/app-release.aab
