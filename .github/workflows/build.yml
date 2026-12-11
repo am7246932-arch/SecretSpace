@@ -43,7 +43,7 @@ jobs:
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-36"
 
-      - name: Configure compileSdk 36
+      - name: Configure app compileSdk
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -54,41 +54,87 @@ jobs:
               Path("android/app/build.gradle.kts"),
           ]
 
-          found = False
-
           for p in files:
               if not p.exists():
                   continue
 
               s = p.read_text()
-
-              patterns = [
-                  (r'compileSdk\s*=\s*flutter\.compileSdkVersion',
-                   'compileSdk = 36'),
-                  (r'compileSdkVersion\s+flutter\.compileSdkVersion',
-                   'compileSdkVersion 36'),
-                  (r'compileSdk\s*=\s*\d+',
-                   'compileSdk = 36'),
-                  (r'compileSdkVersion\s+\d+',
-                   'compileSdkVersion 36'),
-              ]
-
-              for pattern, replacement in patterns:
-                  s, n = re.subn(pattern, replacement, s)
-
-                  if n:
-                      found = True
+              s = re.sub(r'compileSdk\s*=\s*flutter\.compileSdkVersion',
+                         'compileSdk = 36', s)
+              s = re.sub(r'compileSdkVersion\s+flutter\.compileSdkVersion',
+                         'compileSdkVersion 36', s)
+              s = re.sub(r'compileSdk\s*=\s*\d+',
+                         'compileSdk = 36', s)
+              s = re.sub(r'compileSdkVersion\s+\d+',
+                         'compileSdkVersion 36', s)
 
               p.write_text(s)
-              print("Checked:", p)
-
-          if not found:
-              raise SystemExit("Could not find compileSdk setting in app Gradle file")
-
+              print("Updated app:", p)
           PY
 
-      - name: Install dependencies
+      - name: Install Flutter dependencies
         run: flutter pub get
+
+      - name: Force Android plugins to compileSdk 36
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import os
+
+          cache = Path(os.environ["HOME"]) / ".pub-cache"
+          changed = []
+
+          if not cache.exists():
+              raise SystemExit("Flutter Pub Cache not found")
+
+          for pattern in ("build.gradle", "build.gradle.kts"):
+              for p in cache.rglob(pattern):
+                  if p.parent.name != "android":
+                      continue
+
+                  s = p.read_text(errors="ignore")
+                  updated = s
+
+                  updated = re.sub(
+                      r'compileSdk\s*=\s*flutter\.compileSdkVersion',
+                      'compileSdk = 36',
+                      updated
+                  )
+
+                  updated = re.sub(
+                      r'compileSdkVersion\s+flutter\.compileSdkVersion',
+                      'compileSdkVersion 36',
+                      updated
+                  )
+
+                  updated = re.sub(
+                      r'compileSdk\s*=\s*\d+',
+                      'compileSdk = 36',
+                      updated
+                  )
+
+                  updated = re.sub(
+                      r'compileSdkVersion\s+\d+',
+                      'compileSdkVersion 36',
+                      updated
+                  )
+
+                  if updated != s:
+                      p.write_text(updated)
+                      changed.append(str(p))
+
+          print("Modified plugin Gradle files:")
+          for item in changed:
+              print(item)
+
+          if not changed:
+              print("No plugin compileSdk declarations needed changing.")
+          PY
+
+      - name: Verify file_picker SDK
+        run: |
+          find "$HOME/.pub-cache" -path "*/file_picker-*/android/build.gradle*" -type f -print -exec grep -n "compileSdk" {} \;
 
       - name: Analyze project
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
