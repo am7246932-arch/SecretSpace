@@ -29,10 +29,9 @@ jobs:
       - name: Generate Android project
         run: flutter create . --platforms=android --org com.secretspace
 
-      - name: Locate Android SDK Manager
+      - name: Find SDK Manager
         run: |
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -name sdkmanager -type f | head -n 1)
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
 
           if [ -z "$SDKMANAGER" ]; then
             echo "SDK Manager not found"
@@ -40,56 +39,60 @@ jobs:
           fi
 
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-          echo "Found: $SDKMANAGER"
 
-      - name: Accept Android licenses
+      - name: Install Android SDK 36
         run: |
-          yes | "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" --licenses || true
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-36"
 
-      - name: Install Android API 36
-        run: |
-          "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" \
-            "platforms;android-36"
-
-      - name: Set compileSdk to 36
+      - name: Force compileSdk 36 for all Android modules
         run: |
           python3 - <<'PY'
           from pathlib import Path
 
-          files = [
-              Path("android/app/build.gradle"),
-              Path("android/app/build.gradle.kts")
-          ]
+          groovy = Path("android/build.gradle")
+          kotlin = Path("android/build.gradle.kts")
 
-          changed = False
+          if groovy.exists():
+              p = groovy
+              block = """
+          gradle.projectsEvaluated {
+              allprojects {
+                  def androidExtension = extensions.findByName("android")
+                  if (androidExtension != null) {
+                      androidExtension.compileSdkVersion(36)
+                  }
+              }
+          }
+          """
+          elif kotlin.exists():
+              p = kotlin
+              block = """
+          gradle.projectsEvaluated {
+              allprojects {
+                  extensions.findByName("android")?.let {
+                      (it as com.android.build.gradle.BaseExtension).compileSdkVersion(36)
+                  }
+              }
+          }
+          """
+          else:
+              raise SystemExit("Android root Gradle file not found")
 
-          for file in files:
-              if file.exists():
-                  content = file.read_text()
+          content = p.read_text()
 
-                  updated = content.replace(
-                      "compileSdk = flutter.compileSdkVersion",
-                      "compileSdk = 36"
-                  )
+          if "compileSdkVersion(36)" not in content:
+              p.write_text(content + "\n" + block)
 
-                  updated = updated.replace(
-                      "compileSdkVersion flutter.compileSdkVersion",
-                      "compileSdkVersion 36"
-                  )
-
-                  if updated != content:
-                      file.write_text(updated)
-                      changed = True
-                      print("Updated:", file)
-
-          if not changed:
-              raise SystemExit("Could not update compileSdk")
+          print("Configured compileSdk 36 in", p)
           PY
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Verify Android configuration
+        run: |
+          grep -R -n "compileSdk" android
 
       - name: Analyze project
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
